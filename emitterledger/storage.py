@@ -91,6 +91,16 @@ class Library:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(DATABASE)
+            self._migrate(db)
+
+    @staticmethod
+    def _migrate(db):
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(run)")}
+        if "source_ids" not in columns:
+            # Multi-original orders (scene + pulse + return) keep every bound
+            # capture identity in recipe order; capture_a/capture_b stay as the
+            # first two bindings for the legacy single-comparison views.
+            db.execute("ALTER TABLE run ADD COLUMN source_ids BLOB")
 
     @contextmanager
     def connect(self, writing=False):
@@ -116,8 +126,13 @@ class Library:
 
     @staticmethod
     def _run_meta(row):
+        if row["source_ids"]:
+            source_ids = read_json(row["source_ids"])
+        else:
+            source_ids = [row["capture_a"]] + ([row["capture_b"]] if row["capture_b"] else [])
         return {"id":row["id"],"operation":row["operation"],"capture_id":row["capture_a"],
-                "repeat_capture_id":row["capture_b"],"status":row["stage"],
+                "repeat_capture_id":row["capture_b"],"source_ids":source_ids,
+                "status":row["stage"],
                 "created_at":row["created_at"],"touched_at":row["touched_at"],
                 "saved_at":row["saved_at"],"label":row["label"],"notes":row["notes"],
                 "archive_kind":row["archive_kind"],"sha256":row["sha256"],
@@ -140,7 +155,7 @@ class Library:
     def catalog(self):
         with self.connect() as db:
             captures = db.execute("SELECT id, added_at, description FROM capture ORDER BY added_at DESC, title, id").fetchall()
-            saved = db.execute("""SELECT id,capture_a,capture_b,operation,stage,created_at,touched_at,
+            saved = db.execute("""SELECT id,capture_a,capture_b,source_ids,operation,stage,created_at,touched_at,
                                  saved_at,label,notes,archive_kind,sha256,options
                                  FROM run WHERE stage='saved' ORDER BY saved_at DESC,id""").fetchall()
         return {"captures":[self._capt_meta(row) for row in captures],
@@ -206,14 +221,14 @@ class Library:
         main = ids[0]
         related = ids[1] if len(ids) == 2 else None
         db.execute("""INSERT INTO run (id,capture_a,capture_b,operation,stage,created_at,touched_at,
-                   sha256,options,payload) VALUES (?, ?, ?, ?, 'preview', ?, ?, ?, ?, ?)""",
+                   sha256,options,payload,source_ids) VALUES (?, ?, ?, ?, 'preview', ?, ?, ?, ?, ?, ?)""",
                    (identity,main,related,result.operation,stamp,stamp,digest(packet),
-                    compact_json(result.options),packet))
+                    compact_json(result.options),packet,compact_json(list(ids))))
         return self._fetch_run(db,identity)
 
     @staticmethod
     def _verify_input_binding(db, result, captures):
-        if len(captures) != len(result.input_hashes) or len(captures) not in (1,2):
+        if len(captures) != len(result.input_hashes) or not (1 <= len(captures) <= 6):
             raise LibraryError("The result does not bind the expected number of originals.")
         rows = [db.execute("SELECT sha256 FROM capture WHERE id=?",(one,)).fetchone() for one in captures]
         if any(row is None for row in rows):

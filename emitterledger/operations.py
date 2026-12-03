@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 import numpy as np
 
-from . import aperture,cadence,detector,diagnostics,drift,events,footprint,localize,psf,resolution,shape_reference
+from . import aperture,cadence,detector,diagnostics,drift,events,footprint,local_anchor,localize,psf,resolution,shape_reference
 from .layers import Analysis,Layer,Reason,SOURCE_COUNT_VERSION
 from .native import InputError,float_value,int_value,object_value
 
@@ -326,6 +326,8 @@ OPERATIONS=MappingProxyType({
     "drift":Operation("Transfer coordinates from stationary marks","Calibrate",fixed_mark_motion,("fiducial_sites",)),
     "reference-footprint":Operation("Qualify the spatial reference footprint","Calibrate",fixed_mark_footprint,
                                    ("fiducial_sites","fiducial_clock","camera_clock")),
+    "local-anchor-footprint":Operation("Qualify dual-zone local anchor footprint","Calibrate",
+                                       local_anchor.run_order,(),"none"),
     "empirical-psf":Operation("Compare the measured point-spread kernel","Calibrate",empirical_psf,("calibration_sites",),"optional"),
     "events":Operation("Map admitted optical point events","Review",single_event_map),
     "aperture-trace":Operation("Read the native point aperture trace","Review",aperture_series),
@@ -341,11 +343,15 @@ def public_operations():
             for key,item in OPERATIONS.items()]
 
 
-def measure(operation,capture,options,other=None):
+def measure(operation,capture,options,other=None,extras=None):
     spec=OPERATIONS.get(operation)
     if spec is None:
         raise InputError("Choose a supported workbench measurement.")
     options=object_value(options,"Measurement settings")
+    if operation == local_anchor.OPERATION:
+        # The dual-zone order binds the scene calibration original plus the
+        # adopted split pulse and handover return as role-tagged captures.
+        return local_anchor.run_order(capture,options,extras or {})
     if spec.second=="required" and other is None:
         raise InputError("Choose a second observation with independent original bytes.")
     if spec.second=="none" and other is not None:

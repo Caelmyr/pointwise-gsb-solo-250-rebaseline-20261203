@@ -94,7 +94,7 @@ def _parse_archive(archive,payload):
     verified = _verify_members(archive)
     location = verified["analysis_path"]
     roots = verified["input_sources"]
-    if location != "result/analysis.zip" or not isinstance(roots,list) or len(roots) not in (1,2):
+    if location != "result/analysis.zip" or not isinstance(roots,list) or not 1 <= len(roots) <= 6:
         raise InputError("The evidence manifest refers to an unsupported analysis or source path.")
     if any(raw not in (f"sources/capture-{i}.zip",f"sources/capture-{i}.tiff")
            for i,raw in enumerate(roots,1)):
@@ -121,8 +121,15 @@ def _parse_archive(archive,payload):
         raise InputError("The preserved result references different original captures.")
     if verified.get("acquisition_provenance") != [source.public() for source in captures]:
         raise InputError("The archived provenance disagrees with the original acquisition declarations.")
-    repeated = captures[1] if len(captures) == 2 else None
-    regenerated = measure(frozen.operation,captures[0],frozen.options,repeated)
+    if frozen.operation == "local-anchor-footprint":
+        extras = {}
+        roles = frozen.options.get("source_roles") or ["scene", "pulse", "return"]
+        for cap, role in zip(captures[1:], roles[1:]):
+            extras[role] = cap
+        regenerated = measure(frozen.operation, captures[0], frozen.options, None, extras=extras)
+    else:
+        repeated = captures[1] if len(captures) == 2 else None
+        regenerated = measure(frozen.operation,captures[0],frozen.options,repeated)
     review = replay_check(frozen,regenerated)
     if not review["ok"]:
         raise InputError("Independent replay cannot reproduce the preserved result and support.")

@@ -219,14 +219,30 @@ def create_app(folder=None):
         second_id=data.get("repeat_capture_id")
         if second_id:
             second_id=_selection(CAPTURE,second_id)
-        ids=(first,second_id) if second_id else (first,)
         settings=_options(data)
+        extras={}
+        extra_ids=[]
+        if key == "local-anchor-footprint":
+            # The dual-zone order optionally binds the adopted split pulse and
+            # the swapped independent return as role-tagged originals.
+            roles=[]
+            for role,field in (("pulse","pulse_capture_id"),("return","return_capture_id")):
+                cid=settings.get(field) or data.get(field)
+                if cid:
+                    cid=_selection(CAPTURE,cid)
+                    extras[role]=library.capture(cid)[1]
+                    extra_ids.append(cid)
+                    roles.append(role)
+            settings["source_roles"]=["scene",*roles]
+            ids=(first,*extra_ids)
+        else:
+            ids=(first,second_id) if second_id else (first,)
         existing=library.known_preview(key,ids,settings)
         if existing:
             return frozen(library,existing)
         main=library.capture(first)[1]
         alternate=library.capture(second_id)[1] if second_id else None
-        result=operations.measure(key,main,settings,alternate)
+        result=operations.measure(key,main,settings,alternate,extras=extras)
         saved=library.add_preview(result,ids)
         return frozen(library,saved["id"])
 
@@ -246,8 +262,21 @@ def create_app(folder=None):
         meta,prior,_=library.result(_selection(RESULT,identity))
         main=library.capture(meta["capture_id"])[1]
         other=library.capture(meta["repeat_capture_id"])[1] if meta["repeat_capture_id"] else None
-        current=operations.measure(prior.operation,main,prior.options,other)
+        if prior.operation == "local-anchor-footprint":
+            extras={}
+            source_ids=meta.get("source_ids") or [meta["capture_id"]]
+            roles=prior.options.get("source_roles") or ["scene","pulse","return"]
+            for sid,role in zip(source_ids[1:],roles[1:]):
+                extras[role]=library.capture(sid)[1]
+            current=operations.measure(prior.operation,main,prior.options,None,extras=extras)
+        else:
+            current=operations.measure(prior.operation,main,prior.options,other)
         return jsonify(reporting.replay_check(prior,current))
+
+    @app.get("/api/local-anchor/work-card")
+    def local_anchor_work_card():
+        from .local_anchor import load_shipped_card
+        return jsonify(card=load_shipped_card())
 
     @app.get("/api/results/<identity>/image/<layer>")
     def result_map(identity,layer):
@@ -301,8 +330,8 @@ def create_app(folder=None):
     @app.get("/api/results/<identity>/evidence.zip")
     def result_evidence(identity):
         meta,result,blob=library.result(_selection(RESULT,identity))
-        paths=[meta["capture_id"]]
-        if meta["repeat_capture_id"]:
+        paths=list(meta.get("source_ids") or [meta["capture_id"]])
+        if not meta.get("source_ids") and meta["repeat_capture_id"]:
             paths.append(meta["repeat_capture_id"])
         originals=[library.capture(key)[2] for key in paths]
         content=exchange.package(meta,result,blob,originals)

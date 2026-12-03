@@ -157,6 +157,7 @@ function freezeControls() {
     for (const area of state.catalog.diagnostics) menu.append(choose(area.title,area.id));
     target.append(label,menu);
   }
+  if (spec?.id === "local-anchor-footprint") buildAnchorControls(target);
   $("measure").disabled = !state.capture || !spec || (required && !$("comparison").value);
 }
 
@@ -265,9 +266,262 @@ function openCapture(record, preserve = false) {
   if (!preserve) status("Observation opened.");
 }
 
+function anchorBadge(decision) {
+  const map = {
+    confirmed: ["Confirmed", "ok"],
+    rejected_over_limit: ["Over limit · returned", "bad"],
+    pending_supplement: ["Pending supplement", "warn"],
+    pending_pulse_evidence: ["Pending pulse evidence", "warn"],
+    pulse_gate_failed: ["Pulse gate failed", "bad"]
+  };
+  const [text, cls] = map[decision] || [String(decision), "warn"];
+  return element("span", text, "anchor-badge " + cls);
+}
+
+function anchorTable(columns, rows) {
+  const table = element("table", "anchor-table");
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const col of columns) {
+    const th = document.createElement("th");
+    th.textContent = col;
+    headRow.append(th);
+  }
+  head.append(headRow);
+  table.append(head);
+  const body = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (const cell of row) {
+      const td = document.createElement("td");
+      if (cell instanceof Node) td.append(cell);
+      else td.textContent = cell === null || cell === undefined || cell === "" ? "—" : String(cell);
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+  table.append(body);
+  return table;
+}
+
+function anchorCaptureSelect(select, prefix, selectedId) {
+  select.replaceChildren();
+  const hinted = state.catalog.captures.filter((record) => record.title.startsWith(prefix));
+  const records = hinted.length ? hinted : state.catalog.captures;
+  for (const record of records) {
+    select.append(choose(record.title + " · " + record.camera_frames + " camera frame(s)", record.id));
+  }
+  if (selectedId && records.some((record) => record.id === selectedId)) select.value = selectedId;
+}
+
+function buildAnchorControls(target) {
+  const box = element("div", "anchor-panel");
+  const cardLabel = element("label", "Rig work card JSON (mount profile, drives, limits, ruler roles)");
+  cardLabel.htmlFor = "anchor-card";
+  const card = element("textarea");
+  card.id = "anchor-card";
+  card.rows = 9;
+  card.spellcheck = false;
+  card.placeholder = "Paste the work-card.json, or load the teaching card from data/local-anchor-inputs.";
+  card.value = state.anchorCardText || "";
+  const load = element("button", "outline block", "Load teaching work card");
+  load.type = "button";
+  load.addEventListener("click", loadAnchorCard);
+  card.addEventListener("change", () => { state.anchorCardText = card.value; });
+
+  const grid = element("div", "control-grid");
+  const zoneDiv = element("div");
+  const zoneLabel = element("label", "Zone to sign for spacing");
+  zoneLabel.htmlFor = "anchor-zone";
+  const zone = element("select");
+  zone.id = "anchor-zone";
+  zone.append(choose("Left zone · pulse-81 installable at ratio 0.8", "left"),
+              choose("Right zone · pulse-82 installable at ratio 0.2", "right"));
+  zone.value = state.anchorSelection?.zone || "left";
+  zoneDiv.append(zoneLabel, zone);
+
+  const ratioDiv = element("div");
+  const ratioLabel = element("label", "Splitter ratio (left share, optional)");
+  ratioLabel.htmlFor = "anchor-ratio";
+  const ratio = element("input");
+  ratio.id = "anchor-ratio";
+  ratio.type = "number";
+  ratio.step = "0.01";
+  ratio.min = "0";
+  ratio.max = "1";
+  ratio.placeholder = "auto from pulse";
+  ratio.value = state.anchorSelection?.ratio ?? "";
+  ratioDiv.append(ratioLabel, ratio);
+  grid.append(zoneDiv, ratioDiv);
+
+  const pulseLabel = element("label", "Independent split-pulse original (local witness)");
+  pulseLabel.htmlFor = "anchor-pulse";
+  const pulse = element("select");
+  pulse.id = "anchor-pulse";
+  const returnLabel = element("label", "Independent return original (film points + zone ruler)");
+  returnLabel.htmlFor = "anchor-return";
+  const ret = element("select");
+  ret.id = "anchor-return";
+
+  box.append(cardLabel, card, load, grid, pulseLabel, pulse, returnLabel, ret);
+  target.append(box);
+  anchorCaptureSelect(pulse, "pulse-", state.anchorSelection?.pulse);
+  anchorCaptureSelect(ret, "return-", state.anchorSelection?.ret);
+  const remember = () => {
+    state.anchorSelection = {zone: zone.value, ratio: ratio.value, pulse: pulse.value, ret: ret.value};
+  };
+  for (const node of [zone, ratio, pulse, ret]) node.addEventListener("change", remember);
+  remember();
+}
+
+async function loadAnchorCard() {
+  try {
+    const data = await api("/api/local-anchor/work-card");
+    const text = JSON.stringify(data.card, null, 2);
+    const card = $("anchor-card");
+    if (card) card.value = text;
+    state.anchorCardText = text;
+    status("Teaching work card loaded into the order options.");
+  } catch (error) {
+    status(error.message, true);
+  }
+}
+
+function restoreAnchorControls(record) {
+  if (record.operation !== "local-anchor-footprint") return;
+  const opt = record.options || {};
+  state.anchorCardText = opt.work_card ? JSON.stringify(opt.work_card, null, 2) : "";
+  state.anchorSelection = {
+    zone: opt.adopted_zone || "left",
+    ratio: opt.split_ratio ?? "",
+    pulse: opt.pulse_capture_id || (record.source_ids || [])[1] || "",
+    ret: opt.return_capture_id || (record.source_ids || [])[2] || ""
+  };
+  queueMicrotask(() => {
+    if ($("anchor-card")) $("anchor-card").value = state.anchorCardText;
+    if ($("anchor-zone")) $("anchor-zone").value = state.anchorSelection.zone;
+    if ($("anchor-ratio")) $("anchor-ratio").value = state.anchorSelection.ratio;
+    if ($("anchor-pulse") && state.anchorSelection.pulse) $("anchor-pulse").value = state.anchorSelection.pulse;
+    if ($("anchor-return") && state.anchorSelection.ret) $("anchor-return").value = state.anchorSelection.ret;
+  });
+}
+
+function drawAnchorSummary(s) {
+  const target = $("finding-summary");
+  const ad = s.adoption || {};
+  const banner = element("div", "anchor-banner " + (
+    ad.decision === "confirmed" ? "is-ok" :
+    ad.decision === "rejected_over_limit" ? "is-bad" : "is-warn"));
+  const head = element("div", "anchor-banner-head");
+  head.append(element("strong", "Actual adopted order decision"), anchorBadge(ad.decision));
+  banner.append(head);
+  const line = element("p");
+  line.textContent = `Signed ${ad.adopted_zone} zone · pulse ${ad.pulse_original || "—"}` +
+    ` (left ratio ${format(ad.split_ratio_left)}) · return ${ad.return_original || "—"} · ` +
+    `spacing ${format(ad.signed_spacing_nm)} nm vs limit ${format(ad.spacing_limit_nm)} nm` +
+    (ad.signed_spacing_uncertainty_nm ? ` ± ${format(ad.signed_spacing_uncertainty_nm)} nm (fit propagation)` : "");
+  banner.append(line);
+  for (const reason of ad.reasons || []) banner.append(element("p", "· " + reason, "anchor-reason"));
+  if (ad.other_zone_still_missing) {
+    banner.append(element("p", ad.other_zone_still_missing, "anchor-reason"));
+  }
+  banner.append(element("p", ad.audit_note || "", "hint"));
+  target.append(banner);
+
+  const cal = s.calibration || {};
+  const calBox = element("details");
+  calBox.open = true;
+  calBox.append(element("summary",
+    `Two-original amplitude calibration · aL=${format(cal.amplitudes_left_right_px?.[0])} px ` +
+    `(σ ${format(cal.amplitude_sigma_px?.[0])}), aR=${format(cal.amplitudes_left_right_px?.[1])} px ` +
+    `(σ ${format(cal.amplitude_sigma_px?.[1])}) · max residual ${format(cal.max_calibration_model_residual_px)} ` +
+    `px / tolerance ${format(cal.tolerance_px)}`));
+  const timeRows = (cal.time_points || []).map((tp) => [
+    tp.counter, tp.family + " frame " + tp.frame_index, format(tp.exposure_mid_s),
+    (tp.drives_left_right || []).join(","), (tp.roles || []).join(" + ")]);
+  calBox.append(anchorTable(["Original counter", "Channel frame", "Mid time (s)", "Drives L,R", "Evidence"], timeRows));
+  const shiftRows = Object.entries(cal.translations_by_counter || {}).map(([ctr, row]) => [
+    ctr, format(row.x), format(row.y), format(row.rms_x_px), row.corners_read]);
+  if (cal.working_translation) {
+    shiftRows.push([cal.working_counter + " working", format(cal.working_translation.x),
+      format(cal.working_translation.y), format(cal.working_translation.rms_x_px),
+      cal.working_translation.corners_read]);
+  }
+  calBox.append(anchorTable(["Time point", "Corner shift x (px)", "Corner shift y (px)", "Corner RMS x", "Corners"], shiftRows));
+  target.append(calBox);
+
+  const budget = s.budget || {};
+  const budgetBox = element("details");
+  budgetBox.open = true;
+  budgetBox.append(element("summary",
+    `One-pulse budget · both zones co-signable: ${budget.both_zones_co_signable_from_one_pulse ? "YES" : "NO"} ` +
+    `(left needs r≥${format(budget.left_ratio_required_for_gate)}; right needs r≤${format(budget.right_ratio_required_for_gate)})`));
+  const budgetRows = (budget.installed_configurations || []).map((item) => [
+    item.pulse_original, format(item.declared_left_ratio), format(item.expected_left_signal_e),
+    format(item.expected_right_signal_e), item.left_signal_gate_pass_by_budget ? "left ≥ gate" : "left below gate",
+    item.right_signal_gate_pass_by_budget ? "right ≥ gate" : "right below gate", item.budget_signable_zone]);
+  budgetBox.append(anchorTable(["Pulse original", "Declared r(left)", "Expected L signal e", "Expected R signal e",
+    "Left budget", "Right budget", "Budget-signable"], budgetRows));
+  target.append(budgetBox);
+
+  if (s.pulse) {
+    const pulse = s.pulse;
+    const pulseBox = element("details");
+    pulseBox.open = true;
+    const ratio = pulse.ratio_check;
+    pulseBox.append(element("summary",
+      `Independent pulse ${pulse.capture_title} · fitted left split ${format(pulse.measured_fitted_left_ratio)} ` +
+      `vs declared ${format(pulse.declared_left_ratio)}${ratio ? " · read check " + (ratio.pass ? "PASS" : "DIFF") : ""} ` +
+      `· local witness only (amplitudes not refit)`));
+    const pulseRows = Object.entries(pulse.zones || {}).map(([zone, z]) => [
+      zone, format(z.fitted_signal_e), format(z.signal_gate_limit_e),
+      z.signal_gate_pass ? "PASS" : "FAIL", format(z.position_deviation_px),
+      format(z.position_gate_limit_px), z.position_gate_pass ? "PASS" : "FAIL"]);
+    pulseBox.append(anchorTable(["Zone", "Fitted signal (e)", "Signal limit (e)", "Signal gate",
+      "Position deviation (px)", "Position tol (px)", "Position gate"], pulseRows));
+    target.append(pulseBox);
+  }
+
+  if (s["return"]) {
+    const ret = s["return"];
+    const returnBox = element("details");
+    returnBox.open = true;
+    const specClock = ret.specimen_frame?.original_clock || {};
+    const rulerClock = ret.ruler_frame?.original_clock || {};
+    returnBox.append(element("summary",
+      `Independent return ${ret.capture_title} · specimen counter ${specClock.frame_id ?? "?"} / ` +
+      `ruler counter ${rulerClock.frame_id ?? "?"} · each signed zone uses its own 1000 nm ruler pair`));
+    const returnRows = Object.entries(ret.zones || {}).map(([zone, z]) => [
+      zone,
+      z.specimen_pair?.complete ? format(z.specimen_pair.restored_separation_x_px) : "incomplete",
+      z.ruler_pair?.complete ? format(z.ruler_pair.restored_separation_x_px) : "masked/missing",
+      format(z.zone_scale_nm_per_reference_px),
+      z.spacing_nm === null || z.spacing_nm === undefined ? "—" : format(z.spacing_nm),
+      format(z.limit_nm),
+      anchorBadge(z.verdict)]);
+    returnBox.append(anchorTable(["Zone", "Specimen pair (ref px)", "Ruler pair (ref px)",
+      "Scale (nm/ref px)", "Spacing (nm)", "Limit (nm)", "Verdict"], returnRows));
+    for (const [zone, z] of Object.entries(ret.zones || {})) {
+      for (const reason of z.reasons || []) {
+        returnBox.append(element("p", `${zone}: ${reason}`, "anchor-reason"));
+      }
+    }
+    target.append(returnBox);
+  }
+
+  const audit = element("details");
+  audit.append(element("summary", "Full audit JSON — original time points, origins, every read and residual"));
+  audit.append(element("pre", JSON.stringify(s, null, 2)));
+  target.append(audit);
+}
+
 function drawSummary(summary) {
   const target = $("finding-summary");
   target.replaceChildren();
+  if (summary.kind === "local-anchor-footprint") {
+    drawAnchorSummary(summary);
+    return;
+  }
   if (summary.independent_rings) {
     const x = summary.independent_rings.map((row) => row.frequency_cycles_per_unit);
     const curve = summary.independent_rings.map((row) => row.correlation);
@@ -365,6 +619,7 @@ function showFinding(record) {
   $("primary-unit").textContent = reading.unit || "";
   $("primary-label").textContent = reading.label;
   drawSummary(record.result.summary);
+  restoreAnchorControls(record);
   $("finding-empty").hidden = true;
   $("finding-content").hidden = false;
   const base = "/api/results/" + record.id;
@@ -428,6 +683,17 @@ function prepare(spec) {
     if (first.every(Number.isFinite)) values.seed_position = first;
     if (second.every(Number.isFinite)) values.second_seed = second;
     for (const key of ["first_column","first_row","second_column","second_row"]) delete values[key];
+  }
+  if (spec.id === "local-anchor-footprint") {
+    const cardText = $("anchor-card")?.value?.trim();
+    if (cardText) values.work_card = JSON.parse(cardText);
+    values.adopted_zone = $("anchor-zone")?.value || "left";
+    const pulseId = $("anchor-pulse")?.value;
+    const returnId = $("anchor-return")?.value;
+    if (pulseId) values.pulse_capture_id = pulseId;
+    if (returnId) values.return_capture_id = returnId;
+    const ratio = $("anchor-ratio")?.value;
+    if (ratio !== undefined && ratio !== "") values.split_ratio = Number(ratio);
   }
   const advanced = JSON.parse($("options").value || "{}");
   if (!advanced || Array.isArray(advanced) || typeof advanced !== "object") throw new Error("Advanced parameters need a JSON object.");
