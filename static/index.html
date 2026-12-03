@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>EmitterLedger · Optical localization</title>
+  <link rel="icon" href="data:,">
+  <link href="/static/bench.css" rel="stylesheet">
+  <script src="/static/bench.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span><strong>EmitterLedger</strong><small>Optical localization</small></span>
+  </div>
+  <nav aria-label="Measurement panels" id="category-nav">
+    <button data-category="Capture" aria-pressed="true">Capture</button>
+    <button data-category="Localize" aria-pressed="false">Localize</button>
+    <button data-category="Calibrate" aria-pressed="false">Calibrate</button>
+    <button data-category="Review" aria-pressed="false">Review</button>
+  </nav>
+  <button id="open-exchange" class="outline">Exchange</button>
+</header>
+<main class="workbench">
+  <aside class="library">
+    <div class="section">
+      <h2>Observations</h2>
+      <label for="sample">Teaching observation</label>
+      <select id="sample"></select>
+      <button id="load-sample" class="primary block">Open sample</button>
+      <form id="upload-form">
+        <label for="upload-file">Original TIFF or observation ZIP</label>
+        <input id="upload-file" name="file" type="file" accept=".zip,.tif,.tiff">
+        <button id="import-capture" class="outline block" disabled>Import original</button>
+      </form>
+    </div>
+    <div class="section">
+      <h2>Open sources</h2>
+      <div id="capture-list" class="tile-list"></div>
+    </div>
+    <div class="section">
+      <h2>Saved findings</h2>
+      <div id="finding-list" class="tile-list"></div>
+    </div>
+  </aside>
+  <section class="stage" aria-label="Optical image">
+    <div class="source-head">
+      <div><p id="source-kind" class="source-kind">Optical workbench</p><h1 id="source-title">Open a detector observation</h1></div>
+      <a id="original-export" class="outline anchor" hidden>Original file</a>
+    </div>
+    <div class="canvas-head">
+      <div class="tabs">
+        <button id="view-raw" class="selected" aria-pressed="true">Original</button>
+        <button id="view-result" aria-pressed="false" disabled>Result</button>
+        <button id="toggle-mask" aria-pressed="false" disabled>Support</button>
+      </div>
+      <label for="layer" class="sr-only">Result image layer</label>
+      <select id="layer" disabled hidden></select>
+    </div>
+    <div class="canvas">
+      <div class="image-wrap"><img id="optical-image" src="/preview.png" alt="Original detector observation" draggable="false"><span id="crosshair" hidden></span></div>
+    </div>
+    <div id="under-image" class="under-image">
+      <span id="point-readout">Open a teaching sample or import an original movie.</span>
+      <div class="image-actions">
+        <a id="window-export" class="anchor" hidden>Original window ZIP</a>
+        <a id="trace-export" class="anchor" hidden>Detector trace CSV</a>
+      </div>
+    </div>
+    <p id="source-note" class="source-note"></p>
+    <p id="status" class="status" role="status"></p>
+  </section>
+  <aside class="measure">
+    <div class="section controls">
+      <h2>Measure</h2>
+      <label for="operation">Operation</label>
+      <select id="operation"></select>
+      <div class="control-grid">
+        <div><label for="family">Original channel</label><select id="family"><option value="camera">Camera</option></select></div>
+        <div><label for="frame-index">Frame index</label><input id="frame-index" type="number" min="0" max="0" value="0"></div>
+      </div>
+      <div id="compare-wrap" hidden><label for="comparison">Independent observation</label><select id="comparison"></select></div>
+      <div id="operation-controls"></div>
+      <details class="advanced">
+        <summary>Advanced parameters</summary>
+        <label for="options" class="sr-only">Measurement options in JSON</label>
+        <textarea id="options" rows="3" spellcheck="false">{}</textarea>
+      </details>
+      <button id="measure" class="primary block" disabled>Run measurement</button>
+    </div>
+    <div class="section result">
+      <h2>Finding</h2>
+      <p class="hint" id="finding-empty">Run a measurement to view its image layers and source evidence.</p>
+      <div id="finding-content" hidden>
+        <div class="primary-metric"><strong id="primary-value"></strong><span id="primary-unit"></span><p id="primary-label"></p></div>
+        <div id="finding-summary"></div>
+        <form id="save-form">
+          <label for="finding-name">Finding name</label>
+          <input id="finding-name" type="text" maxlength="95" autocomplete="off" required>
+          <button id="save-finding" class="primary block">Save finding</button>
+        </form>
+        <div class="finding-actions">
+          <button id="reproduce" class="outline" type="button">Reproduce</button>
+          <a id="report-export" class="outline anchor">Report CSV</a>
+          <a id="numeric-export" class="outline anchor">Numerical ZIP</a>
+          <a id="evidence-export" class="outline anchor" hidden>Evidence ZIP</a>
+        </div>
+        <p id="finding-state" class="status" role="status"></p>
+      </div>
+    </div>
+  </aside>
+</main>
+<dialog id="exchange-dialog">
+  <form method="dialog" class="dialog-top"><h2>Evidence exchange</h2><button class="outline">Close</button></form>
+  <p class="hint">Verify the retained image bytes and reproduce a finding before restoring it to this library.</p>
+  <label for="exchange-file">Evidence ZIP</label>
+  <input id="exchange-file" type="file" accept=".zip">
+  <div class="finding-actions">
+    <button id="inspect-archive" class="outline">Verify archive</button>
+    <button id="restore-archive" class="primary" disabled>Restore finding</button>
+  </div>
+  <p id="exchange-result" class="status" role="status"></p>
+</dialog>
+</body>
+</html>

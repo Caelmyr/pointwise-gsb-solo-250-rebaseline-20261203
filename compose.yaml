@@ -1,0 +1,17 @@
+name: emitterledger-253
+services:
+  workbench:
+    build: .
+    image: emitterledger:253
+    network_mode: bridge
+    init: true
+    ports:
+      - "127.0.0.1:${EMITTERLEDGER_HOST_PORT:-20653}:8080"
+    environment:
+      EMITTERLEDGER_DATA: /data
+      OPENBLAS_NUM_THREADS: '1'
+    volumes:
+      - measurements:/data
+volumes:
+  measurements:
+    name: ${EMITTERLEDGER_VOLUME:-emitterledger-253-data}
